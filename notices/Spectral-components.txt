@@ -1,0 +1,27 @@
+JTL 1.3.4  |  Spectral rendering components
+
+Jiangtherapee to Leica is an independent project. The camera names describe the
+simulations and their data sources. No camera manufacturer endorsement is implied.
+
+M9
+The default relative response uses the KAF-18500 sensor datasheet (onsemi,
+KAF-18500/D, Figure 6, typical quantum efficiency with S8612 glass), converted
+to an energy response using a common channel scale. It is a sensor reference.
+Camera settings and rendering tables are based on Leica M9 camera data.
+
+M10-R
+The bundled SSF is an estimate by Solomatov and Akkaynak, "Spectral Sensitivity
+Estimation Without a Camera", ICCP 2023, https://arxiv.org/abs/2304.11549
+https://github.com/COLOR-Lab-Eilat/Spectral-sensitivity-estimation/blob/main/data/predictions/predicted-LEICA-M10-R.csv
+The camera-specific color tables and the fixed CA9 computation inside the
+standalone white-balance helper originate from the Leica M10-R 40.26.35.51
+firmware. The executable is for image processing on a computer only.
+Third-party data and firmware components remain subject to their own terms.
+
+The M10-R helper uses the unmodified Windows x64 Unicorn Engine library 2.1.4.
+Copyright (C) Unicorn Engine contributors. See Unicorn-COPYING.txt.
+Source and build instructions: https://github.com/unicorn-engine/unicorn/tree/2.1.4
+Source archive: https://github.com/unicorn-engine/unicorn/archive/refs/tags/2.1.4.tar.gz
+Library package: https://pypi.org/project/unicorn/2.1.4/
+Helper source and build notes: https://github.com/y-g-jiang/Jiangtherapee-To-Leica/tree/v1.3.4/assets/m10r
+The project's license does not grant rights to third-party material.

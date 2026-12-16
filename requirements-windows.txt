@@ -1,0 +1,8 @@
+numpy==2.2.6
+Pillow==12.3.0
+opencv-python-headless==5.0.0.93
+onnxruntime-directml==1.21.0
+PySide6-Essentials==6.8.3
+tifffile==2025.5.10
+imagecodecs==2025.3.30
+PyInstaller==6.21.0
