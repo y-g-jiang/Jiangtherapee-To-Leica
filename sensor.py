@@ -9,26 +9,14 @@ import onnxruntime as ort
 import tifffile
 import capture
 
-SRGB_XYZ=np.array([[.4124564,.3575761,.1804375],[.2126729,.7151522,.0721750],[.0193339,.1191920,.9503041]])
+from raw_profile import SRGB_XYZ, determinant3, inverse3, linear_basis
+
 GRBG=np.array([[1,0],[2,1]])
 
 # Rawler v0.8.0, rawler/data/cameras/panasonic/dc-l10.toml (D65).
 DC_L10_XYZ_TO_CAMERA = np.array([[.8056, -.3376, -.0782],
                                 [-.4528, 1.2406, .2376],
                                 [-.0790, .2517, .5688]])
-
-def determinant3(matrix):
-    # 3x3 determinant/inverse without LAPACK: np.linalg.det/inv reach OpenBLAS's
-    # parallel dgetrf, whose stack probe exceeds the 512 KB stack of a Qt pool
-    # thread and faults (SIGBUS) while a RAW is being opened.
-    (a,b,c),(d,e,f),(g,h,i)=matrix
-    return a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g)
-
-def inverse3(matrix):
-    (a,b,c),(d,e,f),(g,h,i)=matrix
-    det=a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g)
-    if not np.isfinite(det) or abs(det)<1e-12:raise ValueError('矩阵不可逆。')
-    return np.array([[e*i-f*h,c*h-b*i,b*f-c*e],[f*g-d*i,a*i-c*g,c*d-a*f],[d*h-e*g,b*g-a*h,a*e-b*d]],'d')/det
 
 @lru_cache(maxsize=1)
 def network():
@@ -188,16 +176,6 @@ def camera_to_working(xyz):
     if np.isfinite(normalized).all() and abs(determinant3(normalized)) >= 1e-6:
         return inverse3(normalized).astype('f')
     return None
-
-
-def linear_basis(xyz):
-    # This is a fixed change of coordinates, with ONE radiometric scale.
-    # Retain scene chromaticity. Never adapt a scene white in the decoder.
-    cam = np.asarray(xyz, 'd') @ SRGB_XYZ
-    scale = cam[1].sum()
-    if not np.isfinite(cam).all() or scale <= 0 or abs(determinant3(cam)) < 1e-8:
-        raise ValueError('无效的 RAW 色彩矩阵。')
-    return (inverse3(cam)*scale).astype('f')
 
 
 def fixed_matrix(raw):

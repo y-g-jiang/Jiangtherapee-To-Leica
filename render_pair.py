@@ -5,7 +5,7 @@ import darkroom
 import engine
 
 
-def run(source, directory, *, target='vivid'):
+def run(source, directory, *, target='vivid', output='jpeg', jpeg_quality=engine.DEFAULT_JPEG_QUALITY):
     directory = Path(directory)
     directory.mkdir(parents=True,exist_ok=True)
     model = engine.Engine()
@@ -13,5 +13,6 @@ def run(source, directory, *, target='vivid'):
     photo = engine.load(Path(source),spectral=grade.spectral)
     result = model.auto_exposure(photo,grade=grade)
     grade = replace(grade,ev=result.ev)
-    engine.export(model,photo,grade,None,directory,lambda *_:None,lambda:False)
+    engine.export(model,photo,grade,None,directory,lambda *_:None,lambda:False,
+                  output=output,jpeg_quality=jpeg_quality)
     return 0

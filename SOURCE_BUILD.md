@@ -1,10 +1,10 @@
-# Jiangtherapee to Leica 1.3.4 · Windows x64
+# Jiangtherapee to Leica 1.3.5 · Windows x64
 
 Windows 建议解压到短路径（如 `E:\JTL-src`），避免路径过长导致部分解压工具报错。
 
 `app.py` 是桌面程序入口。`assets/` 提供原生组件、字体和图标，`assets/*-src/` 提供 LibRaw 桥、darktable 调色和 RawTherapee 高光恢复的 C/C++ 源码。第三方许可在 `notices/` 及各组件目录，开发工具和测试在 `tools/`。
 
-[Windows x64 1.3.4 目录版与单文件版](https://github.com/y-g-jiang/Jiangtherapee-To-Leica/releases/tag/v1.3.4)均已内置模型。从 GitHub 获取源码后，需要另外准备模型。最快的方法是先解压本版便携包，从 `_internal/assets/` 复制 `bayer.onnx` 和 `vivid/` 中的 .onnx、.bin 文件到源码对应位置，保留仓库中的 model.json。也可按下一节从原始模型转换。Windows 依赖版本见 requirements-windows.txt。
+[Windows x64 1.3.4 目录版与单文件版](https://github.com/y-g-jiang/Jiangtherapee-To-Leica/releases/tag/v1.3.4)均已内置模型。从 GitHub 获取源码后，需要另外准备模型。请先解压 1.3.4 便携 ZIP（SHA-256 为 `1471b60b151358862a59f74e3c570e5f25485e99371271880cb6a94b52a8eaef`），从 `_internal/assets/` 复制 `bayer.onnx` 和 `vivid/` 中的 .onnx、.bin 文件到源码对应位置，保留仓库中的 model.json。请保留本分支的 DLL 和 M10-R 测光程序。Windows 依赖版本见 requirements-windows.txt。
 
 ```powershell
 python -m pip install -r requirements-windows.txt
@@ -48,7 +48,7 @@ python -m unittest discover -s tools -p "test_*.py"
 
 ## 运行、验证和构建
 
-在准备好模型的虚拟环境中执行以下命令。程序输出嵌入 sRGB ICC 的 16 位 TIFF 和 Q100、4:4:4 JPEG。
+在准备好模型的虚拟环境中执行以下命令。程序默认输出嵌入 sRGB ICC 的 JPEG，质量为 90，色度采样为 4:4:4。可选 16 位 TIFF 或双文件。
 
 ```text
 python app.py --self-test self-test.json
@@ -67,9 +67,9 @@ python -m PyInstaller --noconfirm tools/windows_release.spec
 python tools/make_update_signal.py dist
 ```
 
-成品和更新信号位于 `dist/`。运行 `dist\Jiangtherapee-to-Leica-1.3.4-Windows-x64.exe --self-test exe-test.json`，等待报告写完并确认 `ok` 为 `true`。更新信号记录本次构建的文件大小与 SHA-256，替换 EXE 后需要重新生成。
+成品和更新信号位于 `dist/`。运行 `dist\Jiangtherapee-to-Leica-1.3.5-Windows-x64.exe --self-test exe-test.json`，等待报告写完并确认 `ok` 为 `true`。更新信号记录本次构建的文件大小与 SHA-256，替换 EXE 后需要重新生成。
 
-使用同一配置加上 `-- --portable` 可生成目录版。例如 `python -m PyInstaller --noconfirm tools/windows_release.spec -- --portable`。把 `dist/JTL-1.3.4/` 整个目录压成 ZIP，保留相邻的 `_internal` 文件夹。请分别运行两个 EXE 的自检。发布包使用预先整理的 Qt 和 ONNX Runtime 运行库，常规构建从已安装的依赖收集库，包体和校验值可能不同。
+使用同一配置加上 `-- --portable` 可生成目录版。例如 `python -m PyInstaller --noconfirm tools/windows_release.spec -- --portable`。把 `dist/JTL-1.3.5/` 整个目录压成 ZIP，保留相邻的 `_internal` 文件夹。请分别运行两个 EXE 的自检。发布包使用预先整理的 Qt 和 ONNX Runtime 运行库，常规构建从已安装的依赖收集库，包体和校验值可能不同。
 
 ### macOS arm64
 

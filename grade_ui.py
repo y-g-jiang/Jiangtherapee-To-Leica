@@ -65,9 +65,9 @@ class Controls(QTabWidget):
         self.strength_label=QLabel('风格强度')
         self.grain_modes={'vivid':dr.DEFAULT.grain,'m9':0,'m10r':0}
         self.previous_profile='vivid'
-        self.auto=QCheckBox('自动曝光')
+        self.auto=QCheckBox('自动增益')
         self.auto.setChecked(True)
-        self.auto.setToolTip('打开照片时，匹配原图和当前模式的平均亮度。可以继续手调曝光。')
+        self.auto.setToolTip('按原片亮度匹配曝光。关闭后以 0 EV 为起点，保留手动补偿和自动白平衡。')
         self.home=QPushButton('回到 0 EV')
         self.home.setAccessibleName('恢复本张照片的默认曝光')
         self.home.setObjectName('exposureHome')
@@ -129,17 +129,18 @@ class Controls(QTabWidget):
         idx=self.zone.currentIndex()+1;points=self.points[self.channel.currentIndex()];value=max(points[idx-1],min(value,points[idx+1]));
         if points[idx]!=value:points[idx]=value;self.refresh();self.changed.emit()
     def reset_curve(self):self.points[self.channel.currentIndex()]=list(dr.KNOTS);self.refresh();self.changed.emit()
-    def exposure_default(self,ev,*,pending=False):
+    def exposure_default(self,ev,*,pending=False,keep_compensation=True):
+        slider=self.sliders['ev']
+        offset=slider.value()-self.default_ev if keep_compensation else 0
         self.default_ev=ev
         title=f'回到 {ev/100:+.2f} EV' if self.auto.isChecked() else '回到 0 EV'
         self.home.setText('计算中…' if pending else title)
         self.home.setToolTip('只恢复本张照片的初始曝光，保留其他调节。')
-        slider=self.sliders['ev']
         slider.blockSignals(True)
-        slider.setValue(ev)
+        slider.setValue(ev+offset)
         slider.blockSignals(False)
         self.update_readouts()
-        self.home.setEnabled(False)
+        if pending:self.home.setEnabled(False)
 
     def metering(self,busy):
         for slider in self.sliders.values():slider.setEnabled(not busy)

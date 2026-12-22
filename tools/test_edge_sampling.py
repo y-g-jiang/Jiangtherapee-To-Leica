@@ -170,7 +170,7 @@ class EdgeSampling(unittest.TestCase):
             _,_,view,_ = model.render_preview(photo,scan,1024,never)
             expected = np.rint(first/np.float32(257)).astype(np.uint8)
             np.testing.assert_array_equal(view,expected)
-            output = engine.export(model,photo,grade,scan[2],directory,lambda *args:None,never)
+            output = engine.export(model,photo,grade,scan[2],directory,lambda *args:None,never,output='pair')
             tiff = tifffile.imread(output)
             self.assertLess(rgb_phase_rms(tiff,32),.05)
             with Image.open(output.with_suffix('.jpg')) as jpeg:

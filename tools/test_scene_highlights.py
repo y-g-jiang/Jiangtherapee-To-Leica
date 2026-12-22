@@ -112,7 +112,7 @@ class SceneHighlights(unittest.TestCase):
         for edge in engine.PREVIEW_EDGES:
             _,_,rendered,source=model.render_preview(photo,scan,edge,lambda:False);check(source,1);check(rendered,1)
         with tempfile.TemporaryDirectory() as folder:
-            output=engine.export(model,photo,darkroom.DEFAULT,scan[2],Path(folder),lambda *counts:None,lambda:False)
+            output=engine.export(model,photo,darkroom.DEFAULT,scan[2],Path(folder),lambda *counts:None,lambda:False,output='pair',jpeg_quality=100)
             data=tifffile.memmap(output,mode='r');self.assertEqual(data.shape,(6128,8176,3));check(data,257);del data
             with Image.open(output.with_suffix('.jpg')) as companion:check(np.asarray(companion),1)
 

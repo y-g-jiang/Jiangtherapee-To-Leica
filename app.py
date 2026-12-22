@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import Qt, QRectF, QPointF, QObject, QRunnable, QThreadPool, Signal, Slot, QTimer, QUrl
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter, QPainterPath, QPen, QImage, QShortcut, QKeySequence, QDesktopServices
-from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QLabel,QPushButton,QSlider,QHBoxLayout,QVBoxLayout,QFileDialog,QMessageBox,QProgressBar,QSizePolicy,QComboBox,QDialog,QScrollArea)
+from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QLabel,QPushButton,QSlider,QHBoxLayout,QVBoxLayout,QFileDialog,QMessageBox,QProgressBar,QSizePolicy,QComboBox,QDialog,QScrollArea,QDoubleSpinBox)
 import engine as eng
 import inspection as scope
 from grade_ui import Controls
@@ -237,10 +237,29 @@ class Window(QMainWindow):
         self.controls.profile_changed.connect(self.switch_profile)
         self.controls.auto.toggled.connect(self.set_auto_exposure)
         self.reset=button('重置全部调节',self.reset_tone,'textbtn');panel.addWidget(self.reset,0,Qt.AlignLeft);self.folder=button('保存到：原片旁  ›',self.choose_dir,'textbtn');panel.addWidget(self.folder,0,Qt.AlignLeft)
+        formats=QHBoxLayout()
+        formats.addWidget(label('导出格式'))
+        self.outputFormat=QComboBox();self.outputFormat.setAccessibleName('导出格式')
+        for key,title in eng.EXPORT_FORMATS.items():self.outputFormat.addItem(title,key)
+        formats.addWidget(self.outputFormat,1);panel.addLayout(formats)
+        quality=QHBoxLayout()
+        self.qualityLabel=label('JPEG 质量')
+        quality.addWidget(self.qualityLabel)
+        self.jpegSlider=QSlider(Qt.Horizontal)
+        self.jpegQuality=QDoubleSpinBox()
+        self.jpegQuality.setDecimals(0);self.jpegQuality.setButtonSymbols(QDoubleSpinBox.NoButtons)
+        self.jpegQuality.setAlignment(Qt.AlignCenter);self.jpegQuality.setFixedWidth(56);self.jpegQuality.setSuffix('%')
+        for widget in (self.jpegSlider,self.jpegQuality):
+            widget.setAccessibleName('JPEG 质量');widget.setRange(1,100);widget.setValue(eng.DEFAULT_JPEG_QUALITY)
+            widget.setToolTip('仅影响 JPEG 保存质量，使用 4:4:4 色度采样。')
+        self.jpegSlider.valueChanged.connect(self.jpegQuality.setValue)
+        self.jpegQuality.valueChanged.connect(lambda value:self.jpegSlider.setValue(round(value)))
+        quality.addWidget(self.jpegSlider,1);quality.addWidget(self.jpegQuality);panel.addLayout(quality)
+        self.outputFormat.currentIndexChanged.connect(self.update_export_options)
         self.export_proof = button('全尺寸校样', self.start_export_proof)
-        self.export_proof.setToolTip('按完整流程生成 16 位 TIFF，支持 1∶1 检查。确认后直接保存同一份数据。')
+        self.export_proof.setToolTip('按完整流程生成 16 位校样，支持 1∶1 检查。确认后按所选格式与质量保存。')
         panel.addWidget(self.export_proof)
-        self.controls.pressed.connect(self.pause_edits);self.save=button('处理全图',self.start_export,'primary');panel.addWidget(self.save);foot=label('原尺寸  ·  16 位 TIFF + JPEG 100 · 4:4:4','micro');foot.setAlignment(Qt.AlignCenter);panel.addWidget(foot)
+        self.controls.pressed.connect(self.pause_edits);self.save=button('处理全图',self.start_export,'primary');panel.addWidget(self.save)
         self.progress=QProgressBar();self.progress.setTextVisible(False);self.progress.hide();v.addWidget(self.progress);status=QHBoxLayout();status.setContentsMargins(22,6,16,6);self.message=label('就绪','micro');self.message.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred);status.addWidget(self.message,1);self.reveal=button('打开输出文件夹',self.open_folder,'textbtn');status.addWidget(self.reveal);self.reveal.hide();v.addLayout(status);self.toggle()
         self.feedback=label('问题反馈： QQ 1025168246','micro');self.feedback.setTextInteractionFlags(Qt.TextSelectableByMouse);status.insertWidget(0,self.feedback);status.setSpacing(16)
         self.keys=[]
@@ -324,7 +343,12 @@ class Window(QMainWindow):
             self.canvas.layer=rgb_image(arr);self.layer_key=key;self.canvas.update()
         self.scope_state.setText('左 · '+scope.MODES[self.mode()][0]+'    /    右 · 成片')
         self.canvas.setToolTip('拖动中线，对照观察层和成片。' if self.mode()!='features' else '点照片任意位置取样；拖动中线查看对照。')
+    def update_export_options(self):
+        self.outputFormat.setEnabled(not self.exporting)
+        enabled=not self.exporting and self.outputFormat.currentData()!='tiff'
+        for widget in (self.qualityLabel,self.jpegSlider,self.jpegQuality):widget.setEnabled(enabled)
     def toggle(self):
+        self.update_export_options()
         enabled=self.photo is not None and not self.exporting and not self.metering
         self.controls.setEnabled(self.photo is not None and not self.exporting)
         self.controls.metering(self.metering)
@@ -410,7 +434,7 @@ class Window(QMainWindow):
         self.exposure_error=None
         self.metering=False
         if reset:
-            self.controls.exposure_default(0)
+            self.controls.exposure_default(0,keep_compensation=False)
             self.reset_tone()
         self.reveal.hide();self.progress.hide();self.canvas.picture=QImage();self.canvas.update();self.toggle()
         return cancelled
@@ -435,6 +459,8 @@ class Window(QMainWindow):
         self.photo = photo
         self.file_label.setText(photo.path.name)
         description = [str(photo.path), photo.method]
+        if 'matrix_detail' in photo.record:
+            description.append('色彩矩阵  '+photo.record['matrix_detail'])
         if 'calibration' in photo.record:
             cal=photo.record['calibration']
             description += ['黑位  ' + ' / '.join(str(int(v)) for v in cal.black),
@@ -471,13 +497,13 @@ class Window(QMainWindow):
             self.show_photo(result)
         elif kind=='meter':
             self.exposure_match=result
-            self.set_auto_exposure(True)
+            self.set_auto_exposure(self.controls.auto.isChecked())
         elif kind=='scan' and self.pending==self.preview_key():
             self.scan=result;self.begin_render()
         elif kind=='render' and self.pending==self.preview_key():
             self.cache,edge,view,original=result;self.output=(self.cache[0],edge,view,original);self.pending=None;self.stop_masks();self.paint_live();self.preview_ready()
         elif kind=='export':
-            self.end_export();self.last=result;self.reveal.show();self.notice('已保存 TIFF + JPEG  ·  '+result.stem)
+            self.end_export();self.last=result;self.reveal.show();self.notice('已保存 '+self.outputFormat.currentText()+'  ·  '+result.name)
         elif kind=='export_proof':
             self.end_export()
             proof,model,photo,settings=result
@@ -567,25 +593,26 @@ class Window(QMainWindow):
         photo=self.photo;settings=self.params();cache=self.scan;model=self.engine
         edge=self.resolution.currentData()
         directory=None if proof else (self.directory or photo.path.parent)
+        options=dict(output=self.outputFormat.currentData(),jpeg_quality=self.jpegSlider.value())
         self.abort.clear();self.exporting=True;self.toggle();self.save.setText('取消处理');self.notice('正在写入成片…' if preview is not None else '正在读取原尺寸照片…');self.progress.setRange(0,0);self.progress.show()
         if not proof:self.reveal.hide()
         def run(progress):
             if preview is not None:
                 try:
-                    return eng.export(model,photo,settings,None,directory,progress,self.abort.is_set,preview=preview)
+                    return eng.export(model,photo,settings,None,directory,progress,self.abort.is_set,preview=preview,**options)
                 finally:
                     preview.close()
             controls=cache[2] if cache and cache[0]==settings else model.export_controls(photo,settings)
             if proof:
                 return eng.export_preview(model,photo,settings,controls,edge,directory,progress,self.abort.is_set),model,photo,settings
-            return eng.export(model,photo,settings,controls,directory,progress,self.abort.is_set)
+            return eng.export(model,photo,settings,controls,directory,progress,self.abort.is_set,**options)
         self.enqueue('export_proof' if proof else 'export',run)
 
     def show_export_proof(self, proof, model, photo, settings):
         view=proof.view
         dialog=QDialog(self)
         self.proof_dialog=dialog
-        dialog.setWindowTitle(f'导出预览 · 16 位 TIFF · {photo.path.name}')
+        dialog.setWindowTitle(f'全尺寸校样 · 压缩前 16 位 · {photo.path.name}')
         dialog.setWindowModality(Qt.WindowModal)
         dialog.setAttribute(Qt.WA_DeleteOnClose)
         layout=QVBoxLayout(dialog)
@@ -600,7 +627,7 @@ class Window(QMainWindow):
         actions.addWidget(label('原尺寸校样  ·  拖动滚动条查看局部','micro'))
         actions.addStretch()
         actions.addWidget(button('关闭',dialog.reject))
-        actions.addWidget(button('保存 TIFF + JPEG',dialog.accept,'primary'))
+        actions.addWidget(button('保存 '+self.outputFormat.currentText(),dialog.accept,'primary'))
         layout.addLayout(actions)
         def finish(result):
             self.proof_dialog=None
@@ -640,9 +667,19 @@ def appearance(app,extra_font=None):
 
 def main(argv=None, extra_font=None, *, output_directory=None, startup_notices=True):
     argv=sys.argv if argv is None else argv
-    if len(argv)==4 and argv[1] in ('--render-pair','--render-m9','--render-m10r'):
+    if len(argv)>1 and argv[1] in ('--render-pair','--render-m9','--render-m10r'):
+        import argparse
         from render_pair import run
-        return run(argv[2],argv[3],target={'--render-m9':'m9','--render-m10r':'m10r'}.get(argv[1],'vivid'))
+        parser=argparse.ArgumentParser(prog=argv[1])
+        parser.add_argument('source')
+        parser.add_argument('directory')
+        parser.add_argument('--format',choices=tuple(eng.EXPORT_FORMATS),
+                            default='pair' if argv[1]=='--render-pair' else 'jpeg')
+        parser.add_argument('--quality',type=int,default=eng.DEFAULT_JPEG_QUALITY)
+        options=parser.parse_args(argv[2:])
+        if not 1<=options.quality<=100:parser.error('JPEG 质量应为 1 至 100。')
+        return run(options.source,options.directory,target={'--render-m9':'m9','--render-m10r':'m10r'}.get(argv[1],'vivid'),
+                   output=options.format,jpeg_quality=options.quality)
     if len(argv)==3 and argv[1]=='--self-test':
         from check_app import run
         return run(argv[2])

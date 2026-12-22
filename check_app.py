@@ -37,7 +37,7 @@ def run(report):
                 frame,selected,view,original=model.render_preview(photo,scan,edge,lambda:False);assert selected==edge and view.shape==original.shape and max(view.shape[:2])==min(edge,577) and frame[1].shape==preview.shape
                 sizes.append(max(view.shape[:2]))
             assert np.array_equal(original,engine.display(engine.prepare(engine.linear(source,False),grade,scene_referred=False)));result['preview_edges']=sizes;result['spatial_masks']=len(inspection.MASK_CYCLE)
-            out=engine.export(model,photo,grade,controls,directory,lambda *counts:None,lambda:False)
+            out=engine.export(model,photo,grade,controls,directory,lambda *counts:None,lambda:False,output='pair',jpeg_quality=100)
             with tifffile.TiffFile(out) as doc:
                 data=doc.asarray();assert data.shape==source.shape and data.dtype==np.uint16 and 34675 in doc.pages[0].tags;icc=doc.pages[0].tags[34675].value
             assert np.ptp(data)>4096 and np.array_equal(np.asarray(Image.open(path)),source)
@@ -45,8 +45,15 @@ def run(report):
                 Image.fromarray(((data.astype('uint32')+128)//257).astype('uint8')).save(buffer,'JPEG',quality=100,subsampling=0);buffer.seek(0)
                 with Image.open(buffer) as reference:assert companion.quantization==reference.quantization and np.array_equal(np.asarray(companion),np.asarray(reference))
                 assert JpegImagePlugin.get_sampling(companion)==0 and companion.size==source.shape[1::-1] and companion.info['icc_profile']==icc
-            lonely=out.with_name(out.stem+'-2.jpg');lonely.write_bytes(b'keep');repeat=engine.export(model,photo,grade,scan[2],directory,lambda *counts:None,lambda:False)
+            lonely=out.with_name(out.stem+'-2.jpg');lonely.write_bytes(b'keep');repeat=engine.export(model,photo,grade,scan[2],directory,lambda *counts:None,lambda:False,output='pair')
             assert repeat.stem==out.stem+'-3' and not lonely.with_suffix('.tif').exists() and lonely.read_bytes()==b'keep' and np.array_equal(data,tifffile.imread(repeat))
+            single=engine.export(model,photo,grade,controls,directory,lambda *_:None,lambda:False)
+            assert single.suffix=='.jpg' and not single.with_suffix('.tif').exists()
+            with Image.open(single) as im,io.BytesIO() as buffer:
+                Image.new('RGB',(8,8)).save(buffer,'JPEG',quality=90,subsampling=0);buffer.seek(0)
+                with Image.open(buffer) as reference:assert im.quantization==reference.quantization
+                assert JpegImagePlugin.get_sampling(im)==0 and im.size==source.shape[1::-1] and im.info['icc_profile']
+            result['default_export']='JPEG only, Q90 4:4:4 with ICC'
             before=set(directory.iterdir());stage=[]
             try:engine.export(model,photo,grade,controls,directory,lambda value,total:stage.append(value),lambda:bool(stage and stage[-1]>=97))
             except InterruptedError:pass

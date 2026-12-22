@@ -57,6 +57,13 @@ def run():
             assert c.home.isEnabled()
             c.home.click()
             assert window.params().ev==initial and window.params().brightness==7
+            offset=5 if initial<295 else -5
+            c.sliders['ev'].setValue(initial+offset)
+            c.auto.click()
+            assert window.params().ev==offset and c.home.isEnabled()
+            c.auto.click()
+            assert window.params().ev==initial+offset
+            c.home.click()
             c.auto.click()
             assert window.params().ev==0 and window.params().brightness==7
             c.auto.click()

@@ -68,7 +68,7 @@ def solve(gain):
   return np.r_[v.clip(-2048,2047).ravel(),scale,int(k)]
  return np.stack([quantize(q),quantize(t['pro2rgb'])]),rnd(np.r_[k,tint,x*10000])
 
-# First fixed target calibration from the independently replayed set.
+# 40.26.35.51 default calibration, replayed from the factory initializer.
 # No calibration, light-meter, IR or WB fields from the input file.
 SSF_SHA='aa10c13f15c8f009360aa6373d3cdc2cb6cb3de413f4db61bea63ac496512ce2'
 def response():
@@ -93,7 +93,7 @@ def auto(cells, brightness):
     if cells.shape!=(64,64,3) or cells.dtype!=np.uint16 or cells.max()>16383:
         raise ValueError('M10-R 统计格式错误')
     verified('unicorn.dll','010d85dce84b8f6ffaec3d5420f1b5f7768f859eb831be574c7da23e656ee8f1')
-    helper=verified('M10R-meter.exe','6b8b263af05b82518e5f813fb6b5d206e6eec375de0a8e2a5a5d0c38fe19cdd6')
+    helper=verified('M10R-meter.exe','523674ba24f3b8f8f155b658586bf98070a4a37dc83226c61892add79da054ea')
     packet=struct.pack('<h',brightness)+cells.astype('<u2',copy=False).tobytes()
     try:
         result=subprocess.run([str(helper)],input=packet,capture_output=True,timeout=8,

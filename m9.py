@@ -10,11 +10,12 @@ import m9_spectral as sp
 from pipeline import luminance, rgb_max
 
 DIR = sp.ASSETS
+# BF547 1.216, default writes 0xAFEE6 -> 0xABD08. No sample-body override.
 CAL = (DIR/'cal.bin').read_bytes()
 LOOK = (DIR/'look-body.bin').read_bytes()
 if (hashlib.sha256(LOOK).hexdigest()!='08ff87bdaca64a36babe1d76b5fe4cf87de04f99189fefac6a9d013395fd51b4'
         or hashlib.sha256(awb.plane).hexdigest()!='3764cf63de0ff58f98dff5bd706aa542b80b8a9ddbd11821ac91bdc160f83a14'
-        or awb.h(CAL,0,8,'H') != (1857,3353,4152,4171,1550,1306,2453,2492)):
+        or len(CAL)!=16 or awb.h(CAL,0,8,'H') != (1857,3353,4152,4171,1550,1306,2453,2492)):
     raise ValueError('M9 显影参数校验失败')
 MATRICES = np.frombuffer(LOOK,'<i4',count=90).reshape(5,2,3,3)
 CURVES = np.frombuffer(LOOK,'u1',count=10240,offset=360).reshape(5,2048)

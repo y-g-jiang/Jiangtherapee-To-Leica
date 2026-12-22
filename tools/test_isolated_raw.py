@@ -114,7 +114,7 @@ class IsolatedRaw(unittest.TestCase):
         for edge in engine.PREVIEW_EDGES:
             self.assertLess(count(model.render_preview(photo,scan,edge,never)[2]),5)
         with tempfile.TemporaryDirectory() as td:
-            f=engine.export(model,photo,grade,scan[2],Path(td),lambda *_:None,never)
+            f=engine.export(model,photo,grade,scan[2],Path(td),lambda *_:None,never,output='tiff')
             data=tifffile.memmap(f,mode='r')
             try:
                 self.assertLess(count(data),20)

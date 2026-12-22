@@ -89,7 +89,7 @@ class M9(unittest.TestCase):
             with self.assertRaises(TypeError):
                 darkroom.Grade(m9_wb=-2)
 
-    def test_target_meter_sees_spectrum(self):
+    def test_target_meter_firmware_vectors(self):
         import m10r
         for k,profile in (('m9',sp.factory_ssf),('m10r',m10r.response)):
             sf=profile()[0]
@@ -98,8 +98,17 @@ class M9(unittest.TestCase):
                 v=sp.OBS[light]@sf
                 rgb=np.tile((.18*v/v[1]).astype('f'),(192,260,1))
                 gains.append(m9.estimate(rgb,k)[0])
-            self.assertGreater(gains[0][0],gains[1][0])
-            self.assertLess(gains[0][2],gains[1][2])
+            if k=='m10r':
+                # CA9 40.26.35.51, default AWB.bin initialization. Uniform
+                # patches with these statistics select the same fallback.
+                self.assertEqual(gains,[(642,256,358)]*2)
+                for light in ('D65','A'):
+                    v=sp.OBS[light]@sf
+                    rgb=np.tile((.4*v/v[1]).astype('f'),(192,260,1))
+                    self.assertEqual(m9.estimate(rgb,k)[0],(630,256,364))
+            else:
+                self.assertGreater(gains[0][0],gains[1][0])
+                self.assertLess(gains[0][2],gains[1][2])
             for v in (0.,1.,10.):
                 self.assertGreater(min(m9.estimate(np.full((15,21,3),v,'f'),k)[0]),0)
 

@@ -1,6 +1,7 @@
 #include "libraw/libraw.h"
 #include <cstring>
 #include <new>
+#include "nikon_white.h"
 
 #ifdef _WIN32
 #define JTL_API extern "C" __declspec(dllexport)
@@ -32,6 +33,7 @@ JTL_API int jtl_open(const PathChar* path,Reader** result){
         reader=new Reader();int status=reader->open_file(path);
         if(!status)status=reader->unpack();
         if(status){delete reader;return status;}
+        calibrate_nikon(reader->imgdata);
         *result=reader;return 0;
     } catch(const std::bad_alloc&){delete reader;return LIBRAW_UNSUFFICIENT_MEMORY;}
     catch(...){delete reader;return LIBRAW_DATA_ERROR;}

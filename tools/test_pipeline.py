@@ -39,7 +39,7 @@ class Pipeline(unittest.TestCase):
             edited=model.analyze_preview(self.photo,replace(grade,brightness=35))
             self.assertGreater(edited[1].mean(),scan[1].mean())
             mono=replace(grade,grain=100,saturation=-100)
-            path=engine.export(model,self.photo,mono,None,self.folder,lambda *_:None,never)
+            path=engine.export(model,self.photo,mono,None,self.folder,lambda *_:None,never,output='tiff')
             self.assertFalse(np.ptp(tifffile.imread(path),axis=2).any())
 
     def test_manual_controls_do_not_feed_analysis(self):
@@ -57,13 +57,42 @@ class Pipeline(unittest.TestCase):
             np.testing.assert_array_equal(model.analyze_preview(self.photo,grade)[1],scan[1])
         self.assertIsNot(model.analyze_preview(self.photo,replace(grade,ev=16))[2],scan[2])
 
+    def test_jpeg_from_proof_keeps_source_and_respects_quality(self):
+        import io
+        from PIL import JpegImagePlugin
+        model=engine.Engine()
+        grade=darkroom.Grade(strength=0)
+        proof=engine.export_preview(model,self.photo,grade,None,256,self.folder,lambda *_:None,never)
+        self.addCleanup(proof.close)
+        initial=proof.tiff.read_bytes()
+        def save(**options):
+            return engine.export(model,self.photo,grade,None,self.folder,lambda *_:None,never,preview=proof,**options)
+        filenames=set()
+        for quality in (90,1,73,100):
+            path=save() if quality==90 else save(jpeg_quality=quality)
+            self.assertEqual(path.suffix,'.jpg')
+            self.assertNotIn(path,filenames);filenames.add(path)
+            self.assertFalse(path.with_suffix('.tif').exists())
+            with Image.open(path) as im,io.BytesIO() as buf:
+                Image.new('RGB',(8,8)).save(buf,'JPEG',quality=quality,subsampling=0);buf.seek(0)
+                with Image.open(buf) as ref:self.assertEqual(im.quantization,ref.quantization)
+                self.assertEqual(JpegImagePlugin.get_sampling(im),0)
+                self.assertEqual(im.info['icc_profile'],proof.profile)
+        for bad in (0,101,-1,3.5):
+            with self.assertRaises(ValueError):save(jpeg_quality=bad)
+        with self.assertRaises(ValueError):save(output='other')
+        self.assertEqual(initial,proof.tiff.read_bytes())
+        single=save(output='tiff')
+        self.assertEqual(single.read_bytes(),initial)
+        self.assertEqual(set(self.folder.glob('*.jpg')),filenames)
+
     def test_frozen_proof_and_changed_source(self):
         model=engine.Engine()
         grade=darkroom.Grade(strength=0)
         proof=engine.export_preview(model,self.photo,grade,None,256,self.folder,lambda *_:None,never)
         try:
             def save(g):
-                return engine.export(model,self.photo,g,None,self.folder,lambda *_:None,never,preview=proof)
+                return engine.export(model,self.photo,g,None,self.folder,lambda *_:None,never,preview=proof,output='tiff')
             with self.assertRaises(ValueError):save(replace(grade,ev=1))
             path=save(grade)
             self.assertEqual(proof.tiff.read_bytes(),path.read_bytes())

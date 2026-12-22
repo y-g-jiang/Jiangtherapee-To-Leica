@@ -18,6 +18,10 @@ import darkroom
 import m9
 import edge_sampling
 import linear_dng
+import adobe_input
+import raw_profile
+import adobe_highlights
+import capture
 from full_speed import FullSpeed
 import sensor
 import evidence_grid
@@ -75,8 +79,54 @@ def cache_camera(image,cancelled):
     except InterruptedError:raise
     except OSError:return None
 
+def adobe_pixels(path,quick,cancelled,progress,info,quick_edge,retain_camera,spectral,*,mode=None):
+    # Keep the native reader for developed exports and special LinearRaw files.
+    if mode is None:mode=adobe_input.inspect(path)
+    if mode=='other' or (mode not in ('direct','packed') and not adobe_input.converter().is_file()):
+        return None
+    if cancelled(): raise InterruptedError('已取消')
+    if progress: progress(0,3)
+    with tempfile.TemporaryDirectory(prefix='jtl-adobe-') as temp:
+        src=adobe_input.linear(path,Path(temp))
+        with tifffile.TiffFile(src) as doc:
+            root,raw=adobe_input.main_image(doc)
+            profile=raw_profile.resolve(path,src,root,raw)
+            fixed=profile.fixed
+            matrix=profile.matrix(spectral)
+            image,*_=adobe_input.samples(root,raw)
+    if cancelled(): raise InterruptedError('已取消')
+    if progress: progress(1,3)
+    if info is not None:
+        peak=image.max(2)
+        info.update(edge=max(image.shape[:2]),method='Linear RGB',
+                    clipping=capture.loss(peak) if peak.max()>.970 else None,
+                    decoder='Adobe Linear DNG',matrix_source=profile.source,matrix_detail=profile.detail)
+        del peak
+    image=adobe_highlights.recover(image,fixed,cancelled)
+    if cancelled(): raise InterruptedError('已取消')
+    if progress: progress(2,3)
+    if info is not None and retain_camera:
+        cached=cache_camera(image,cancelled)
+        info['camera']=(cached,matrix) if cached is not None else None
+    out=sensor.to_working(fit_edge(image,quick_edge) if quick else image,matrix,None,cancelled)
+    if progress: progress(3,3)
+    return out,True
+
+
 def pixels(path,quick,cancelled=lambda:False,progress=None,info=None,quick_edge=640,speed=None,*,retain_camera=True,spectral=False):
     kind=path.suffix.lower().lstrip('.')
+    native_profile=None
+    if kind in RAW:
+        mode=adobe_input.inspect(path)
+        # Preserve Vivid's native BayerNet when an embedded calibration exists.
+        # A library's built-in camera table is not evidence of a file profile.
+        if mode=='raw' and not spectral and kind not in ('nef','nrw'):
+            native_profile=raw_profile.original_profile(path)
+        if native_profile is None or native_profile.display is None:
+            converted=adobe_pixels(path,quick,cancelled,progress,info,quick_edge,retain_camera,spectral,mode=mode)
+            if converted is not None: return converted
+            if mode!='other':
+                native_profile=raw_profile.original_profile(path)
     if kind == 'dng':
         decoded = linear_dng.read(path, quick_edge if quick else None, cancelled, progress, info=info,spectral=spectral)
         if decoded is not None:
@@ -89,6 +139,17 @@ def pixels(path,quick,cancelled=lambda:False,progress=None,info=None,quick_edge=
         from jcam_jxl import read as jxl_read
         alternate=jxl_read(path,spectral=spectral) if kind=='dng' else None
         with (contextlib.nullcontext(alternate) if alternate is not None else raw_core.Reader(path,spectral=spectral)) as raw:
+            if native_profile is not None and (spectral or native_profile.display is not None):
+                if spectral:
+                    raw.working_basis=linear_dng.fixed_matrix(native_profile.tags,baseline=False)
+                else:
+                    # BayerNet operates on balanced channels. Factor that same
+                    # gain out of the transform instead of applying it twice.
+                    matrix,wb=raw_profile.working_matrix(native_profile.tags)
+                    raw.camera_whitebalance=[*wb,1.]
+                    raw.color_matrix=matrix/wb[None,:]
+                if info is not None:
+                    info.update(matrix_source=native_profile.source,matrix_detail=native_profile.detail)
             def retain(image,matrix):
                 info['edge']=max(image.shape[:2]);cached=cache_camera(image,cancelled);info['camera']=(cached,matrix) if cached is not None else None
             def retain_clipping(cells):info['clipping']=cells
@@ -187,7 +248,7 @@ def load(path,cancelled=lambda:False,*,speed=None,retain_camera=True,spectral=Fa
     cells=info.get('clipping');proxy_clipping=evidence_grid.preview_evidence(cells,(sw,sh))
     return Photo(path,stamp,image,(slice(top,top+sh),slice(left,left+sw)),texture.source_iso(path),info.get('edge',max(height,width))/max(sw,sh),info.get('method','RGB'),camera=info.get('camera'),preview_master=master,clipping=cells,proxy_clipping=proxy_clipping,monochrome=info.get('monochrome',False),
                  scene_referred=calibrated and not info.get('developed',False), spectral_raw=spectral if raw else None,
-                 record={k:info[k] for k in ('calibration','loss_counts','developed','all_lost_cells','cell_count','network_gain','network_at_limit','observed_rgb') if k in info})
+                 record={k:info[k] for k in ('calibration','loss_counts','developed','all_lost_cells','cell_count','network_gain','network_at_limit','observed_rgb','matrix_source','matrix_detail') if k in info})
 
 def prepare(rgb,grade,speed=None,*,scene_referred=True):
     return pipeline.develop(rgb,pipeline.Basic.from_grade(grade),scene_referred,speed)
@@ -684,7 +745,18 @@ def export_preview(engine,photo,grade,controls,edge,directory,progress,cancelled
         raise
 
 
-def export(engine,photo,grade,controls,directory,progress,cancelled,*,preview=None):
+DEFAULT_JPEG_QUALITY = 90
+EXPORT_FORMATS = {'jpeg':'JPEG', 'tiff':'16 位 TIFF', 'pair':'TIFF + JPEG'}
+
+
+def export(engine,photo,grade,controls,directory,progress,cancelled,*,preview=None,
+           output='jpeg',jpeg_quality=DEFAULT_JPEG_QUALITY):
+    if output not in EXPORT_FORMATS:
+        raise ValueError('请选择 JPEG、TIFF 或 TIFF + JPEG。')
+    write_tiff = output != 'jpeg'
+    write_jpeg = output != 'tiff'
+    if write_jpeg and (type(jpeg_quality) is not int or not 1 <= jpeg_quality <= 100):
+        raise ValueError('JPEG 质量应为 1 到 100 之间的整数。')
     with tempfile.TemporaryDirectory(prefix='.jtl-',dir=directory) as scratch:
         temp=Path(scratch)/'render.tif';jpeg=temp.with_suffix('.jpg')
         if preview is None:
@@ -693,35 +765,45 @@ def export(engine,photo,grade,controls,directory,progress,cancelled,*,preview=No
             engine.check_export_source(photo, grade)
             if preview.key!=(photo.identity,engine.profile,grade):
                 raise ValueError('校样与当前照片或参数不匹配。')
-            with preview.tiff.open('rb') as source, temp.open('wb') as destination:
-                for block in iter(lambda: source.read(4 * 1024**2), b''):
-                    if cancelled():raise InterruptedError('已取消')
-                    destination.write(block)
+            if write_tiff:
+                with preview.tiff.open('rb') as source, temp.open('wb') as destination:
+                    for block in iter(lambda: source.read(4 * 1024**2), b''):
+                        if cancelled():raise InterruptedError('已取消')
+                        destination.write(block)
             profile = preview.profile
-        dest=tifffile.memmap(temp,mode='r')
-        try:
-            height,width=dest.shape[:2]
-            with Image.new('RGB',(width,height)) as companion:
-                for top in range(0,height,128):
+        if write_jpeg:
+            # A proof remains owned by the caller. Read it in place for JPEG-only saves.
+            dest=tifffile.memmap(preview.tiff if preview is not None else temp,mode='r')
+            try:
+                height,width=dest.shape[:2]
+                with Image.new('RGB',(width,height)) as companion:
+                    for top in range(0,height,128):
+                        if cancelled():raise InterruptedError('已取消')
+                        band=((dest[top:top+128].astype('uint32')+128)//257).astype('uint8')
+                        companion.paste(Image.fromarray(band),(0,top))
+                    progress(97,100)
                     if cancelled():raise InterruptedError('已取消')
-                    band=((dest[top:top+128].astype('uint32')+128)//257).astype('uint8');companion.paste(Image.fromarray(band),(0,top))
-                progress(97,100);companion.save(jpeg,'JPEG',quality=100,subsampling=0,icc_profile=profile)
-        finally:
-            dest._mmap.close()
+                    companion.save(jpeg,'JPEG',quality=jpeg_quality,subsampling=0,icc_profile=profile)
+            finally:
+                dest._mmap.close()
         if cancelled():raise InterruptedError('已取消')
         engine.check_export_source(photo, grade)
         for index in range(1,10001):
             suffix='' if index==1 else f'-{index}'
             target=Path(directory)/(photo.path.stem+'-Leica-'+({'m9':'M9','m10r':'M10-R'}.get(grade.target,engine.profile.title()))+suffix+'.tif')
-            other=target.with_suffix('.jpg');reserved=[]
+            outputs=[]
+            if write_tiff:outputs.append((temp,target))
+            if write_jpeg:outputs.append((jpeg,target.with_suffix('.jpg')))
+            reserved=[]
             try:
-                for name in (target,other):
+                for _,name in outputs:
                     try:handle=os.open(name,os.O_CREAT|os.O_EXCL|os.O_WRONLY)
                     except FileExistsError:break
                     reserved.append(name);os.close(handle)
-                if len(reserved)!=2:continue
+                if len(reserved)!=len(outputs):continue
                 if cancelled():raise InterruptedError('已取消')
-                os.replace(temp,target);os.replace(jpeg,other);reserved.clear();progress(100,100);return target
+                for staged,name in outputs:os.replace(staged,name)
+                reserved.clear();progress(100,100);return outputs[0][1]
             finally:
                 for name in reserved:name.unlink(missing_ok=True)
         raise OSError('输出目录中同名成片太多，请选择其他目录。')

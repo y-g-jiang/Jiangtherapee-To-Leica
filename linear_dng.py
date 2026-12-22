@@ -10,33 +10,15 @@ import tifffile
 
 import capture
 import sensor
+import raw_profile
+from raw_profile import (values, adapt, temperature, working_matrix, fixed_matrix,
+                         D50, D65, XYZ_SRGB, ILLUMINANTS, BRADFORD, ISOTHERMS)
 
 
 RECOVERY_CONTEXT = 256
 RECOVERY_CORE = 1536
 DEVELOPED_MODELS = {'JCam JTL Linear sRGB', 'JCam ToLeica 65000 Linear sRGB',
                     'Prism RAW 65000 Linear sRGB'}
-BRADFORD = np.array([[.8951, .2664, -.1614], [-.7502, 1.7135, .0367], [.0389, -.0685, 1.0296]])
-D50 = np.array([.3457 / .3585, 1., (1 - .3457 - .3585) / .3585])
-D65 = sensor.SRGB_XYZ.sum(axis=1)
-XYZ_SRGB = sensor.inverse3(sensor.SRGB_XYZ)
-ILLUMINANTS = {1: 5500, 2: 4200, 3: 2856, 4: 5500, 9: 5500, 10: 6500, 11: 7500,
-               12: 6400, 13: 5000, 14: 4150, 15: 3450, 17: 2856, 18: 4874,
-               19: 6774, 20: 5503, 21: 6504, 22: 7504, 23: 5003, 24: 3200}
-# Robertson isotherms (Wyszecki and Stiles, Color Science, 2nd ed., p. 228).
-ISOTHERMS = np.array([
-    (0,.18006,.26352,-.24341), (10,.18066,.26589,-.25479), (20,.18133,.26846,-.26876),
-    (30,.18208,.27119,-.28539), (40,.18293,.27407,-.30470), (50,.18388,.27709,-.32675),
-    (60,.18494,.28021,-.35156), (70,.18611,.28342,-.37915), (80,.18740,.28668,-.40955),
-    (90,.18880,.28997,-.44278), (100,.19032,.29326,-.47888), (125,.19462,.30141,-.58204),
-    (150,.19962,.30921,-.70471), (175,.20525,.31647,-.84901), (200,.21142,.32312,-1.0182),
-    (225,.21807,.32909,-1.2168), (250,.22511,.33439,-1.4512), (275,.23247,.33904,-1.7298),
-    (300,.24010,.34308,-2.0637), (325,.24702,.34655,-2.4681), (350,.25591,.34951,-2.9641),
-    (375,.26400,.35200,-3.5814), (400,.27218,.35407,-4.3633), (425,.28039,.35577,-5.3762),
-    (450,.28863,.35714,-6.7262), (475,.29685,.35823,-8.5955), (500,.30505,.35907,-11.324),
-    (525,.31320,.35968,-15.628), (550,.32129,.36011,-23.325),
-    (575,.32931,.36038,-40.770), (600,.33724,.36051,-116.45),
-])
 
 
 def raw_page(doc):
@@ -50,123 +32,6 @@ def raw_page(doc):
         if page.pages is not None:
             pending.extend(page.pages)
     return None
-
-
-def values(tags, code, default=None):
-    tag = tags.get(code)
-    if tag is None:
-        return None if default is None else np.atleast_1d(default)
-    items = np.asarray(tag.value, dtype=np.float64).ravel()
-    if int(tag.dtype) in (5, 10):
-        if np.any(items[1::2] == 0):
-            raise ValueError(f'Linear DNG: invalid rational value in tag {code}')
-        items = items[::2] / items[1::2]
-    if not np.isfinite(items).all():
-        raise ValueError(f'Linear DNG: invalid value in tag {code}')
-    return items
-
-
-def adapt(source, destination):
-    cone = BRADFORD @ source
-    if np.any(cone <= 0):
-        raise ValueError('Linear DNG: invalid white point')
-    return sensor.inverse3(BRADFORD) @ (((BRADFORD @ destination) / cone)[:, None] * BRADFORD)
-
-
-def temperature(xyz):
-    denominator = xyz @ [1., 15., 3.]
-    u, v = (xyz[:2] * [4., 6.]) / denominator
-    mired, tu, tv, slope = ISOTHERMS.T
-    distances = ((v - tv) - slope * (u - tu)) / np.hypot(1, slope)
-    for index in range(1, len(distances)):
-        if distances[index] <= 0 or index == len(distances) - 1:
-            first, second = distances[index - 1:index + 1]
-            weight = np.clip(first / (first - second), 0, 1) if first != second else 0
-            return (1 - weight) * mired[index - 1] + weight * mired[index]
-
-
-def fixed_matrix(tags, *, baseline=True):
-    """Use only a fixed input basis. No as-shot interpolation or adaptation."""
-    individual = np.diag(np.broadcast_to(values(tags,50727,[1,1,1]),(3,)))
-    matches = getattr(tags.get(50931),'value','') == getattr(tags.get(50932),'value','')
-    profiles=[]
-    for i in (0,1):
-        cm=values(tags,50721+i)
-        if cm is None:
-            continue
-        cc=values(tags,50723+i,np.eye(3)).reshape(3,3) if matches else np.eye(3)
-        k=ILLUMINANTS.get(int(values(tags,50778+i,0)[0]))
-        profiles.append((abs(6504-k) if k else 10000,individual @ cc @ cm.reshape(3,3)))
-    if not profiles:
-        raise ValueError('Linear DNG: missing camera color matrix')
-    fixed=min(profiles,key=lambda pair: pair[0])[1]
-    ev=float(values(tags,50730,0)[0]) if baseline else 0.
-    if not -127 < ev < 127:
-        raise ValueError('Linear DNG: invalid exposure calibration')
-    return sensor.linear_basis(fixed)*np.float32(2.**ev)
-
-
-def working_matrix(tags):
-    def matrix(code):
-        data = values(tags, code)
-        return None if data is None else data.reshape(3, 3)
-
-    analog = np.diag(np.broadcast_to(values(tags, 50727, [1, 1, 1]), (3,)))
-    calibrate = getattr(tags.get(50931), 'value', '') == getattr(tags.get(50932), 'value', '')
-    profiles = []
-    for color, calibration, forward, illuminant in ((50721, 50723, 50964, 50778), (50722, 50724, 50965, 50779)):
-        cm = matrix(color)
-        if cm is not None:
-            cc = matrix(calibration) if calibrate else None
-            profiles.append((cm, np.eye(3) if cc is None else cc, matrix(forward),
-                             ILLUMINANTS.get(int(values(tags, illuminant, 0)[0]))))
-    if not profiles:
-        raise ValueError('Linear DNG: missing camera color matrix')
-    cm, cc, fm, t1 = profiles[0]
-    neutral = values(tags, 50728)
-    xy = values(tags, 50729)
-    white = None if xy is None else np.array([xy[0], xy[1], 1 - xy.sum()]) / xy[1]
-    if neutral is None and white is None:
-        raise ValueError('Linear DNG: missing as-shot white balance')
-    try:
-        if len(profiles) == 2:
-            cm2, cc2, fm2, t2 = profiles[1]
-            if t1 and t2 and t1 != t2:
-                m1, m2 = 1e6 / t1, 1e6 / t2
-                mired = temperature(white) if white is not None else (m1 + m2) / 2
-                for _ in range(40):
-                    weight = float(np.clip((mired - m2) / (m1 - m2), 0, 1))
-                    mixed_cm = weight * cm + (1 - weight) * cm2
-                    mixed_cc = weight * cc + (1 - weight) * cc2
-                    if neutral is None:
-                        break
-                    updated = temperature(sensor.inverse3(analog @ mixed_cc @ mixed_cm) @ neutral)
-                    if abs(updated - mired) < 0.001:
-                        break
-                    mired = (mired + updated) / 2
-                cm, cc = mixed_cm, mixed_cc
-                fm = weight * fm + (1 - weight) * fm2 if fm is not None and fm2 is not None else None
-        individual = analog @ cc
-        camera_xyz = sensor.inverse3(individual @ cm)
-        if neutral is None:
-            neutral = individual @ cm @ white
-        if neutral.shape != (3,) or np.any(neutral <= 0):
-            raise ValueError('Linear DNG: invalid as-shot white balance')
-        # Keep the green-channel scale, as in sensor.read and the N7 preview.
-        if fm is None:
-            white = camera_xyz @ neutral
-            transform = adapt(white / white[1], D65) @ camera_xyz * (neutral[1] / white[1])
-        else:
-            reference = sensor.inverse3(individual)
-            fm = fm * (D50 / fm.sum(axis=1))[:, None]
-            transform = adapt(D50, D65) @ fm @ ((neutral[1] / (reference @ neutral))[:, None] * reference)
-        baseline = float(values(tags, 50730, 0)[0])
-        result = (XYZ_SRGB @ transform * 2.0**baseline).astype('f')
-        if not np.isfinite(result).all():
-            raise ValueError('Linear DNG: invalid color or exposure calibration')
-        return result, (neutral[1] / neutral).astype('f')
-    except OverflowError as error:
-        raise ValueError('Linear DNG: invalid color or exposure calibration') from error
 
 
 def geometry(page):
@@ -457,12 +322,20 @@ def read(path, edge, cancelled, progress=None, *, info=None, spectral=False):
                 info['monochrome'] = True
             return oriented(output, orientation), max(width, height)
 
+        developed = getattr(tags.get(50708), 'value', None) in DEVELOPED_MODELS
+        if not developed:
+            profile = raw_profile.resolve(path, path, doc.pages[0], page)
+            if info is not None:
+                info.update(matrix_source=profile.source, matrix_detail=profile.detail)
+            color_tags = profile.tags
+        else:
+            color_tags = tags
         if spectral:
-            matrix = fixed_matrix(tags)
+            matrix = fixed_matrix(color_tags)
             wb = None
         else:
-            matrix, wb = working_matrix(tags)
-        if getattr(tags.get(50708), 'value', None) in DEVELOPED_MODELS:
+            matrix, wb = working_matrix(color_tags)
+        if developed:
             if info is not None:
                 info['developed'] = True
             render_rows(((y, rgb) for y, rgb, _ in source()), output, rect, matrix, cancelled, progress)
