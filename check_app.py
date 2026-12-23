@@ -89,7 +89,15 @@ def run(report):
             scan10=model.analyze_preview(factory_photo,darkroom.Grade(target='m10r',grain=0))
             assert len(context.samples)==3600 and len(other.samples)==24576
             assert scan10[1].shape==m9_scan[1].shape and np.any(scan10[1]!=m9_scan[1])
-            result['m10r']={'profile':other.label,'gain':other.auto,'kelvin':other.kelvin}
+            import m10r
+            _,digest10=m10r.response()
+            if not (sp.ROOT/'m9-profiles'/'M10-R.csv').is_file():
+                assert other.profiles['target']==digest10
+            result['m10r']={'profile':other.label,'gain':other.auto,'kelvin':other.kelvin,
+                'cm_sha256':m10r.CM_SHA256,'illuminants_K':m10r.temps.tolist(),
+                'calibration':m10r.CALIBRATION,'meter_sha256':m10r.METER_SHA256,
+                'prior_sha256':m10r.SSF_SHA,'body_sha256':digest10,
+                'active_sha256':other.profiles['target']}
             result['profiles']=['vivid','m9','m10r']
             result['edge_sampling']='native' if edge_sampling.native() else 'reference'
             precision={};once=lambda *counts:None;never=lambda:False

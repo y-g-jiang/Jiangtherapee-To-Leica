@@ -111,7 +111,7 @@ def camera(photo,target='m9'):
         path=sp.ROOT/'m9-profiles'/'M10-R.csv'
         external=path.is_file()
         ssf,digest=sp.read_ssf(path) if external else m10r.response()
-        label='M10-R · 外部响应' if external else 'M10-R · 估计响应'
+        label='M10-R · 外部响应' if external else 'M10-R · 固件双光源标定'
     else:
         path=sp.ROOT/'m9-profiles'/'M9.csv'
         external=path.is_file()

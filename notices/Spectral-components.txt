@@ -16,6 +16,9 @@ https://github.com/COLOR-Lab-Eilat/Spectral-sensitivity-estimation/blob/main/dat
 The camera-specific color tables and the fixed CA9 computation inside the
 standalone white-balance helper originate from the Leica M10-R 40.26.35.51
 firmware. The executable is for image processing on a computer only.
+The fixed eight-word calibration is common to the 29 reference DNGs at
+https://www.photographyblog.com/reviews/leica_m10_r_review
+The two firmware color matrices constrain the estimated spectral response.
 Third-party data and firmware components remain subject to their own terms.
 
 The M10-R helper uses the unmodified Windows x64 Unicorn Engine library 2.1.4.

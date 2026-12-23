@@ -15,9 +15,11 @@ def main():
     program = args.image.read_bytes()
     if hashlib.sha256(program).hexdigest() != expected:
         parser.error('Unexpected CA9 digest')
-    # M10-R 40.26.35.51 default stores 0xa8930..0xa8960, eight u16 at 0x408f0e68.
-    # No reference-body DNG values in the virtual camera.
-    calibration = (9358, 10446, 10365, 4887, 5260, 10533, 10464, 7385)
+    # One reference body. The firmware serializes the eight factory words
+    # at tags 9010..9013, 9006..9009 in this order (CA9 control +0x4c).
+    # Equal in PB01..29. No per-image settings or gains are compiled in.
+    # The 0xa8930 initializer only applies when AWB.bin cannot be loaded.
+    calibration = (9328, 11141, 11051, 3675, 5180, 10620, 10586, 5328)
     rows = [','.join(map(str, program[i:i+32])) for i in range(0, len(program), 32)]
     header = ('static const unsigned char program[]={\n' + ',\n'.join(rows) +
               '};\nstatic const unsigned short cal[]={' +

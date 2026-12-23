@@ -52,9 +52,10 @@ class Controls(QTabWidget):
         self.profile.addItem('真 M9','m9')
         import m9_spectral
         external=(m9_spectral.ROOT/'m9-profiles'/'M10-R.csv').is_file()
-        self.profile.addItem('M10-R  ·  外部响应' if external else 'M10-R  ·  估计响应','m10r')
+        self.profile.addItem('M10-R  ·  外部响应' if external else 'M10-R  ·  固件双光源标定','m10r')
         self.profile.setItemData(1,'默认按 M9 的 D65 通道比例标定 KAF-18500。白平衡由机身算法从光谱采样计算。',Qt.ToolTipRole)
-        self.profile.setItemData(2,'从 M10-R 光谱采样结果计算白平衡。',Qt.ToolTipRole)
+        self.profile.setItemData(2,'使用外部 M10-R.csv 的通道比例。' if external else
+            '用 M10-R 固件的 2850 K 和 6807 K 矩阵标定估计光谱。白平衡和显影使用同一响应。',Qt.ToolTipRole)
         self.layouts[0].addWidget(self.profile)
         self.balance_info=QLabel()
         self.balance_info.setObjectName('micro')

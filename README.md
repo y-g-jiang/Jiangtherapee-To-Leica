@@ -4,7 +4,7 @@
 
 **[Windows x64 便携 ZIP（推荐）](https://github.com/y-g-jiang/Jiangtherapee-To-Leica/releases/download/v1.3.4/Jiangtherapee-to-Leica-1.3.4-Windows-x64-Portable.zip)** · [Windows x64 单文件 EXE](https://github.com/y-g-jiang/Jiangtherapee-To-Leica/releases/download/v1.3.4/Jiangtherapee-to-Leica-1.3.4-Windows-x64.exe) · [版本说明](https://github.com/y-g-jiang/Jiangtherapee-To-Leica/releases/tag/v1.3.4) · [显影模式](M9.md) · [源码构建](SOURCE_BUILD.md)
 
-默认使用「真 M9」。在「基础 → 显影模式」可切换到「M10-R」或原来的「徕卡生动」。两种光谱模式用目标相机的模拟采样计算白平衡，JTL 负责局部光影。M9 按[机身 D65 矩阵](M9.md#M9-中性灰与机身标定)标定 KAF-18500 的通道比例，M10-R 采用估计响应。
+默认使用「真 M9」。在「基础 → 显影模式」可切换到「M10-R」或原来的「徕卡生动」。两种光谱模式用目标相机的模拟采样计算白平衡，JTL 负责局部光影。M9 按[机身 D65 矩阵](M9.md#M9-中性灰与机身标定)标定 KAF-18500 的通道比例。M10-R 用[固件双光源矩阵](M9.md#M10-R-固件双光源标定)约束估计响应，并使用固定参考机身的出厂标定计算自动白平衡。
 
 by 姜尧耕 · [y-g-jiang.github.io](https://y-g-jiang.github.io) · [支持作者](https://github.com/y-g-jiang/Support_Me_QR_Code)
 

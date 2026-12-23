@@ -20,7 +20,12 @@ verified('M10R_cc.npz','a878c74fa91edb2f3fe2764c97d2c00665997727eacf848c3937f532
 t=dict(np.load(root/'M10R_color.npz'))
 constants=dict(np.load(root/'M10R_cc.npz'))
 info=t['cm']
-M=info[:2,:9].reshape(2,3,3)/4096.
+# 40.26.35.51, directory entry 74, B2Y_CC0_CA9_CM.bin. Keep the
+# illuminant endpoints, Q shifts and matrices together for both directions.
+CM_SHA256='0411bd3396346d04b3cfd8227cda353df46a0b4cf55a779a7828739b9e93aec7'
+if info.shape!=(3,11) or hashlib.sha256(info.astype('<i4').tobytes()).hexdigest()!=CM_SHA256:
+    raise ValueError('M10-R 固件颜色矩阵校验失败')
+M=np.ldexp(info[:2,:9].reshape(2,3,3).astype(float),-info[:2,9,None,None].astype(int))
 temps=info[:2,10].astype(float)
 iso=constants['isotherms']
 norm=constants['norm']
@@ -68,18 +73,52 @@ def solve(gain):
   return np.r_[v.clip(-2048,2047).ravel(),scale,int(k)]
  return np.stack([quantize(q),quantize(t['pro2rgb'])]),rnd(np.r_[k,tint,x*10000])
 
-# 40.26.35.51 default calibration, replayed from the factory initializer.
-# No calibration, light-meter, IR or WB fields from the input file.
 SSF_SHA='aa10c13f15c8f009360aa6373d3cdc2cb6cb3de413f4db61bea63ac496512ce2'
+METER_SHA256='bc3030fc7da787d2962c33409fa92ebc2643526f54cd65c05faa4e0b3b49760a'
+CALIBRATION='M10-R PB01-29'
+
+
+def firmware_response(prior):
+    """Constrain one nonnegative SSF to both firmware neutral responses.
+
+    The matrices predict camera coordinates for known illuminants. They
+    don't identify the spectral shape. Hold the predicted green fixed and
+    give R and B exactly two degrees of freedom each, log gain and slope.
+    Neither the scene nor the result of AWB enters this calculation.
+    """
+    lights=np.stack([sp.illumination(k) for k in temps])
+    white=np.stack([interpolate(k) @ (light @ sp.OBS['xyz'])
+                    for k,light in zip(temps,lights)])
+    ratios=white/white[:,1:2]
+    curve=np.array(prior,dtype=float,copy=True)
+    if (curve.shape!=(len(sp.NM),3) or not np.isfinite(curve).all()
+            or np.any(curve<0) or np.any(lights@curve<=0)):
+        raise ValueError('M10-R 光谱形状无效')
+    x=(sp.NM-550.)/100.
+    for c in (0,2):
+        desired=ratios[:,c]*(lights@curve[:,1])
+        for _ in range(12):
+            weighted=lights*curve[:,c]
+            summed=weighted.sum(axis=1)
+            residual=np.log(desired/summed)
+            if np.max(np.abs(residual))<1e-13:
+                break
+            jacobian=np.column_stack((np.ones(2),(weighted@x)/summed))
+            gain,slope=np.linalg.solve(jacobian,residual)
+            curve[:,c]*=np.exp(gain+slope*x)
+    actual=lights@curve
+    if not np.allclose(actual/actual[:,1:2],ratios,rtol=0,atol=1e-10):
+        raise ValueError('M10-R 固件双光源响应校验失败')
+    return curve/curve.max()
+
+
 def response():
     data=np.loadtxt(verified('spectral_estimate.csv',SSF_SHA),delimiter=',',skiprows=1)
-    curve=np.stack([np.interp(sp.NM,data[:,0],v,left=0,right=0) for v in data[:,1:].T],1)
-    # The public curves have unknown relative sensor scale. Use only the
-    # TARGET color matrix to set relative sensitivity under standard D65.
-    light=sp.OBS['D65']
-    xyz65=light@sp.OBS['xyz']
-    expected=interpolate(6504)@(xyz65/xyz65[1])
-    return curve*(expected/(light@curve)), SSF_SHA
+    prior=np.stack([np.interp(sp.NM,data[:,0],v,left=0,right=0) for v in data[:,1:].T],1)
+    curve=firmware_response(prior)
+    # Identify the actual calibrated response, separately from the prior.
+    active=np.rint(curve*1e10).astype('<i8').tobytes()
+    return curve,hashlib.sha256(active).hexdigest()
 
 def statistics(signal):
     # Crop-free rectangular average bins. Clip the simulated sensor before
@@ -93,7 +132,7 @@ def auto(cells, brightness):
     if cells.shape!=(64,64,3) or cells.dtype!=np.uint16 or cells.max()>16383:
         raise ValueError('M10-R 统计格式错误')
     verified('unicorn.dll','010d85dce84b8f6ffaec3d5420f1b5f7768f859eb831be574c7da23e656ee8f1')
-    helper=verified('M10R-meter.exe','523674ba24f3b8f8f155b658586bf98070a4a37dc83226c61892add79da054ea')
+    helper=verified('M10R-meter.exe',METER_SHA256)
     packet=struct.pack('<h',brightness)+cells.astype('<u2',copy=False).tobytes()
     try:
         result=subprocess.run([str(helper)],input=packet,capture_output=True,timeout=8,

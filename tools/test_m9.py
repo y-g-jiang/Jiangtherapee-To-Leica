@@ -119,6 +119,48 @@ class M9(unittest.TestCase):
             with self.assertRaises(TypeError):
                 darkroom.Grade(m9_wb=-2)
 
+    def test_m10r_firmware_endpoints(self):
+        import m10r
+        # Independent Q12 values from 40.26.35.51 B2Y_CC0_CA9_CM.bin.
+        matrices=np.array([[[2918,-1024,-178],[-2350,6358,1473],[-449,1197,3172]],
+                           [[1998,-527,-199],[-2392,5612,904],[-739,1380,2151]]])/4096
+        sf,digest=m10r.response()
+        self.assertNotEqual(digest,m10r.SSF_SHA)
+        self.assertTrue(np.isfinite(sf).all() and np.all(sf>=0))
+        self.assertFalse(sf[(sp.NM<400)|(sp.NM>700)].any())
+        np.testing.assert_array_equal(m10r.temps,[2850,6807])
+        np.testing.assert_array_equal(m10r.M,matrices)
+        np.testing.assert_allclose(m10r.interpolate(2/(1/2850+1/6807)),matrices.mean(0),atol=1e-12,rtol=0)
+        for k,cm in zip([2850,6807],matrices):
+            light=sp.illumination(k)
+            ref=cm@(light@sp.OBS['xyz'])
+            actual=light@sf
+            np.testing.assert_allclose(actual/actual[1],ref/ref[1],atol=1e-10,rtol=0)
+        # Unknown per-channel scales of the prior cannot move the result.
+        np.testing.assert_allclose(m10r.firmware_response(sf*[.8,2.,1.5]),sf,atol=1e-10,rtol=0)
+        with self.assertRaises(ValueError):
+            m10r.firmware_response(sf*[0.,1.,1.])
+
+    def test_m10r_response_shared_by_meter_and_development(self):
+        import m10r
+        with tempfile.TemporaryDirectory() as td,patch.object(sp,'ROOT',Path(td)):
+            rgb=np.full((64,80,3),.18,'f')
+            p=engine.Photo(Path('x'),(),rgb,(slice(None),)*2)
+            cam=m9.camera(p,'m10r')
+            self.assertEqual(cam.profiles['target'],m10r.response()[1])
+            signal=cam.response(rgb)
+            self.assertEqual(m10r.statistics(signal).tobytes(),cam.samples)
+            self.assertEqual(cam.auto,(949,256,374))
+            result=engine.display(m10r.develop(signal,cam.auto,cam.matrices))
+            np.testing.assert_array_equal(result[0,0],[165,166,170])
+            path=Path(td)/'m9-profiles'/'M10-R.csv'
+            path.parent.mkdir()
+            path.write_bytes(sp.FACTORY_SSF.read_bytes())
+            ext=m9.camera(replace(p,record={}),'m10r')
+            sf,digest=sp.read_ssf(path)
+            self.assertEqual(ext.profiles['target'],digest)
+            np.testing.assert_array_equal(ext.lut,sp.table(sp.OBS['D65'],sf,split_green=False))
+
     def test_target_meter_firmware_vectors(self):
         import m10r
         for k,profile in (('m9',sp.m9_response),('m10r',m10r.response)):
@@ -129,13 +171,13 @@ class M9(unittest.TestCase):
                 rgb=np.tile((.18*v/v[1]).astype('f'),(192,260,1))
                 gains.append(m9.estimate(rgb,k)[0])
             if k=='m10r':
-                # CA9 40.26.35.51, default AWB.bin initialization. Uniform
-                # patches with these statistics select the same fallback.
-                self.assertEqual(gains,[(642,256,358)]*2)
-                for light in ('D65','A'):
+                # Independent CA9 replay with fixed PB reference body.
+                self.assertEqual(gains,[(949,256,374),(564,256,574)])
+                self.assertEqual(m10r.auto(np.full((64,64,3),1000,'<u2'),1536),(923,256,376))
+                for light,expected in zip(('D65','A'),gains):
                     v=sp.OBS[light]@sf
                     rgb=np.tile((.4*v/v[1]).astype('f'),(192,260,1))
-                    self.assertEqual(m9.estimate(rgb,k)[0],(630,256,364))
+                    self.assertEqual(m9.estimate(rgb,k)[0],expected)
             else:
                 self.assertGreater(gains[0][0],gains[1][0])
                 self.assertLess(gains[0][2],gains[1][2])
