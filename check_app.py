@@ -71,18 +71,19 @@ def run(report):
             assert model.profile=='vivid' and out.name.endswith('-Leica-Vivid.tif') and fields['features_12'].shape[-2:]==(27,36)
             import edge_sampling
             import m9, m9_spectral as sp
-            factory,digest=sp.factory_ssf()
+            _,digest=sp.factory_ssf()
+            _,body_digest=sp.m9_response()
             factory_photo=engine.load(path)
             context=m9.camera(factory_photo)
             m9_grade=darkroom.Grade(target='m9',grain=0)
             m9_scan=model.analyze_preview(factory_photo,m9_grade)
             assert m9_scan[4]['m9_only'].shape==m9_scan[1].shape
             if not (sp.ROOT/'m9-profiles'/'M9.csv').is_file():
-                assert context.profiles['target']==digest
-                reference=sp.OBS['D65']@factory
+                assert context.profiles['target']==body_digest
+                reference=sp.OBS['targets'][1]
                 np.testing.assert_allclose(context.response(np.ones((1,1,3),'f'))[0,0],
                                            reference/reference[1],atol=1e-6)
-            result['m9']={'factory_sha256':digest,'active_sha256':context.profiles['target'],
+            result['m9']={'factory_sha256':digest,'body_sha256':body_digest,'active_sha256':context.profiles['target'],
                           'profile':context.label,'preview':list(m9_scan[1].shape)}
             other=m9.camera(factory_photo,'m10r')
             scan10=model.analyze_preview(factory_photo,darkroom.Grade(target='m10r',grain=0))

@@ -47,10 +47,32 @@ def read_ssf(path):
 
 
 def factory_ssf():
+    """Unmodified sensor data, before scaling to the M9 camera code space."""
     response, digest = read_ssf(FACTORY_SSF)
     if digest != FACTORY_SHA256:
         raise ValueError('KAF-18500 典型响应校验失败，请重新解压完整包。')
     return response, digest
+
+
+def m9_response():
+    """Match the fixed M9 D65 neutral while preserving all three QE shapes.
+
+    OBS['targets'] is [A, D65], derived from the M9's two ColorMatrices
+    and the CIE observer on this grid. This is independent of the photo,
+    the unknown scene illuminant and the BF547's two AWBCALI references.
+    """
+    sensor, _ = factory_ssf()
+    white = OBS['D65'] @ sensor
+    neutral = OBS['targets'][1]
+    if (not np.isfinite(neutral).all() or np.any(neutral <= 0)
+            or not np.allclose(neutral, [.44161791, 1., .83670395], rtol=0, atol=1e-7)):
+        raise ValueError('M9 D65 机身坐标校验失败')
+    scale = neutral * (white[1] / white)
+    response = sensor * scale
+    # Hash the active response separately from the source chart. Canonical
+    # fixed-point values avoid hashing BLAS summation noise across platforms.
+    data = np.rint(response * 1e10).astype('<i8').tobytes()
+    return response, hashlib.sha256(data).hexdigest()
 
 
 def normalize(v):

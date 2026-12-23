@@ -22,6 +22,16 @@ CURVES = np.frombuffer(LOOK,'u1',count=10240,offset=360).reshape(5,2048)
 codes = CURVES.astype('f')/255
 LINEAR = np.where(codes<=.04045,codes/12.92,((codes+.055)/1.055)**2.4)
 
+# BF561 ordinary colour, ISO 160 (index 4). 14-bit codes include a
+# 44-code pedestal. AWB statistics and the colour matrix see net codes.
+BLACK = 44
+SPAN = 16383 - BLACK
+
+
+def net_codes(signal):
+    raw = np.clip(signal, 0, 1) * np.float32(SPAN) + np.float32(BLACK)
+    return np.rint(raw).astype(np.int32) - BLACK
+
 
 def stats(rgb):
     # Virtual corrected 14-bit Gr-row windows. The first row and column
@@ -38,7 +48,7 @@ def stats(rgb):
             sx,sy=1-sy,sx
         cells=cv2.remap(rgb[...,i],(sx*w-.5).astype('f'),(sy*h-.5).astype('f'),
                         cv2.INTER_LINEAR,borderMode=cv2.BORDER_REFLECT_101)
-        rows.append(np.rint(np.clip(cells,0,1)*16383).astype('i').sum(1)//16)
+        rows.append(net_codes(cells).sum(1)//16)
     return np.stack(rows,1).astype('<u2').tobytes()
 
 
@@ -62,11 +72,11 @@ class Camera:
         return f'光谱自动白平衡  R {r/g:.3f}  G 1  B {b/g:.3f}'+(f'  ·  {self.kelvin} K' if self.kelvin else '')
 
 
-def brightness(green):
+def brightness(green, span=16383):
     # A simulated meter, not an EXIF BV. The RAW alone cannot determine
     # absolute scene EV. Define 18% green as BV 6 and bound dark outliers.
-    m=float(np.mean(green,dtype=np.float64))/16383
-    return int(round(256*np.clip(6+np.log2(max(m,1/16383)/.18),-16,16)))
+    m=float(np.mean(green,dtype=np.float64))/span
+    return int(round(256*np.clip(6+np.log2(max(m,1/span)/.18),-16,16)))
 
 
 def estimate(signal, target):
@@ -82,9 +92,9 @@ def estimate(signal, target):
     if target!='m9':
         raise ValueError('未知的目标相机')
     data=stats(signal)
-    bv=brightness(np.frombuffer(data,'<u2')[1::3])
+    bv=brightness(np.frombuffer(data,'<u2')[1::3],SPAN)
     ctrl=bytearray(37)
-    ctrl[9]=10  # fixed virtual sensor threshold, no source ISO
+    ctrl[9]=4  # virtual ISO 160, never the source ISO
     struct.pack_into('<h',ctrl,33,bv)
     return awb.solve(ctrl,CAL,data)[0],data,bv,None,0
 
@@ -105,8 +115,8 @@ def camera(photo,target='m9'):
     else:
         path=sp.ROOT/'m9-profiles'/'M9.csv'
         external=path.is_file()
-        ssf,digest=sp.read_ssf(path) if external else sp.factory_ssf()
-        label='M9 外部响应' if external else 'M9 · KAF-18500 典型响应'
+        ssf,digest=sp.read_ssf(path) if external else sp.m9_response()
+        label='M9 外部响应' if external else 'M9 · KAF-18500 · 机身 D65 标定'
     # The fixed D65 basis only parameterizes the spectral reconstruction.
     # Scene illumination is already present in the unbalanced linear values.
     lut=sp.table(sp.OBS['D65'],ssf,split_green=target=='m9')
@@ -118,10 +128,9 @@ def camera(photo,target='m9'):
 
 
 def develop(signal, gains, saturation=2, contrast=2):
-    # Round to 14-bit sensor codes and apply Q14 white balance before the
-    # signed matrix. Scalar reference for this vectorized path is in tests.
-    raw=np.rint(np.clip(signal,0,1)*16383).astype(np.int32)
-    rgb=np.minimum(16383,(raw*np.asarray(gains,'i')+8192)>>14)
+    # BF561 FFA02E90 truncates Q14, restores the pedestal and saturates
+    # at 16383. FFA00F78 subtracts the pedestal again before the matrix.
+    rgb=np.minimum(SPAN,(net_codes(signal)*np.asarray(gains,'i'))>>14)
     first=rgb[...,0]>=rgb[...,1]
     pair=MATRICES[saturation]
     index=rgb@pair[0].T

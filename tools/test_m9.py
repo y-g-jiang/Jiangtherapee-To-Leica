@@ -59,14 +59,42 @@ class M9(unittest.TestCase):
             rgb=np.full((64,80,3),.25,'f')
             photo=engine.Photo(Path('x'),(),rgb,(slice(None),slice(None)))
             cam=m9.camera(photo)
-            self.assertEqual(cam.profiles,{'target':sp.FACTORY_SHA256})
+            self.assertEqual(cam.profiles,{'target':sp.m9_response()[1]})
+            self.assertNotEqual(cam.profiles['target'],sp.FACTORY_SHA256)
             self.assertIn('KAF-18500',cam.label)
-            white=sp.OBS['D65']@sp.factory_ssf()[0]
+            white=sp.OBS['D65']@sp.m9_response()[0]
             np.testing.assert_allclose(cam.response(rgb)[0,0],.25*white/white[1],atol=2e-7)
             altered=Path(td)/'wrong.csv'
             altered.write_bytes(sp.FACTORY_SSF.read_bytes()+b'\n')
             with patch.object(sp,'FACTORY_SSF',altered),self.assertRaisesRegex(ValueError,'KAF-18500'):
                 sp.factory_ssf()
+
+    def test_m9_body_basis_and_gray_ramp(self):
+        # Independent D65 ColorMatrix2 from M9 DNG, not per-shot WB.
+        cm=np.array([[6260,-1019,-470],[-3730,11450,1930],[-1409,2950,6210]])/10000
+        ref=cm @ (sp.OBS['D65'] @ sp.OBS['xyz'])
+        sensor,_=sp.factory_ssf()
+        body,_=sp.m9_response()
+        white=sp.OBS['D65'] @ body
+        np.testing.assert_allclose(white/white[1],ref/ref[1],atol=1e-8)
+        np.testing.assert_allclose(body[:,1],sensor[:,1],atol=1e-12)
+        np.testing.assert_allclose(body,sensor*(body.sum(0)/sensor.sum(0)),atol=1e-12)
+        with tempfile.TemporaryDirectory() as td,patch.object(sp,'ROOT',Path(td)):
+            for gray in (.025,.04,.08,.11,.18,.27,.36,.6,.8):
+                rgb=np.full((45,64,3),gray,'f')
+                p=engine.Photo(Path('x'),(),rgb,(slice(None),)*2)
+                cam=m9.camera(p)
+                color=engine.display(m9.develop(cam.response(rgb),cam.auto))[0,0].astype(int)
+                self.assertLessEqual(abs(color[1]-(color[0]+color[2])/2),2)
+                if gray==.18:
+                    self.assertEqual(cam.auto,(36873,16384,19720))
+                    self.assertEqual(color.tolist(),[149,150,151])
+                    ctrl=bytearray(37)
+                    ctrl[9]=4
+                    ctrl[33:35]=cam.brightness.to_bytes(2,'little',signed=True)
+                    gains,trace=m9.awb.solve(ctrl,m9.CAL,cam.samples)
+                    self.assertEqual(gains,cam.auto)
+                    self.assertEqual(m9.awb.h(trace,0x110,14)[8],600)
 
     def test_target_only(self):
         with tempfile.TemporaryDirectory() as folder,patch.object(sp,'ROOT',Path(folder)):
@@ -81,6 +109,8 @@ class M9(unittest.TestCase):
                            record={'camera_wb':(20,1,.1),'wb_to_working':np.nan})
             b=replace(a,path=Path('x.cr3'),record={},iso=12800)
             self.assertEqual(m9.camera(a).profiles,{'target':sp.read_ssf(root/'M9.csv')[1]})
+            external=sp.read_ssf(root/'M9.csv')[0]
+            np.testing.assert_array_equal(m9.camera(a).lut,sp.table(sp.OBS['D65'],external))
             for k in ('m9','m10r'):
                 self.assertEqual(m9.camera(a,k).auto,m9.camera(b,k).auto)
                 self.assertEqual(m9.camera(a,k).samples,m9.camera(b,k).samples)
@@ -91,7 +121,7 @@ class M9(unittest.TestCase):
 
     def test_target_meter_firmware_vectors(self):
         import m10r
-        for k,profile in (('m9',sp.factory_ssf),('m10r',m10r.response)):
+        for k,profile in (('m9',sp.m9_response),('m10r',m10r.response)):
             sf=profile()[0]
             gains=[]
             for light in ('D65','A'):
@@ -133,7 +163,7 @@ class M9(unittest.TestCase):
         y,x,rgb=sp.loci(sp.N)
         idx=np.arange(15,len(y),67)
         spectra=sp.d65_grid()[idx].astype(float)*light
-        for k,sf in [('m9',sp.factory_ssf()[0]),('m10r',m10r.response()[0])]:
+        for k,sf in [('m9',sp.m9_response()[0]),('m10r',m10r.response()[0])]:
             target=sf.copy()
             if k=='m9':
                 target[:,1]*=sp.OBS['gr_ratio']
@@ -148,7 +178,8 @@ class M9(unittest.TestCase):
         for gain in ((16384,)*3,(22610,16384,32832),(32545,16384,22802)):
             known=[]
             for p in data.reshape(-1,3):
-                abc=[min(16383,(int(np.rint(np.float32(min(x,1))*np.float32(16383)))*g+8192)//16384) for x,g in zip(p,gain)]
+                codes=[int(np.rint(np.float32(min(x,1))*np.float32(16339)+np.float32(44))) for x in p]
+                abc=[min(16383,44+((x-44)*g)//16384)-44 for x,g in zip(codes,gain)]
                 mat=m9.MATRICES[2,int(abc[0]<abc[1])]
                 known.append([m9.CURVES[2,max(0,min(2047,sum(x*int(y) for x,y in zip(abc,row))//65536))] for row in mat])
             np.testing.assert_array_equal(engine.display(m9.develop(data,gain)),np.array(known).reshape(data.shape))
